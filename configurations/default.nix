@@ -3,15 +3,22 @@
   app = {
     name = lib.mkDefault "sole";
     applicationId = lib.mkDefault "io.github.arustacean.sole";
-    icon = lib.mkDefault ../assets/avatar.png;
+    icon = lib.mkDefault ../assets/logo.png;
   };
 
   appearance = {
     theme = lib.mkDefault "dark";
     accent = lib.mkDefault "#cacaca";
-    invertIcon = lib.mkDefault (config.app.icon == ../assets/avatar.png);
-    font = lib.mkDefault "${pkgs.nerd-fonts.jetbrains-mono}/share/fonts/truetype/NerdFonts/JetBrainsMono/JetBrainsMonoNerdFontMono-Regular.ttf";
-    fontSize = lib.mkDefault 14;
+    font = {
+      package = lib.mkDefault pkgs.nerd-fonts.jetbrains-mono;
+      name = lib.mkDefault (
+        if config.appearance.font.package != null
+           && toString config.appearance.font.package == toString pkgs.nerd-fonts.jetbrains-mono
+        then "JetBrainsMonoNerdFontMono-Regular"
+        else null
+      );
+      size = lib.mkDefault 14;
+    };
   };
 
   terminal.colors = {

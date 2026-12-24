@@ -9,7 +9,11 @@
   appearance = {
     accent = "#9ecbff";
     theme = "dark";
-    fontSize = 16;
+    font = {
+      package = pkgs.nerd-fonts.fira-code;
+      name = "FiraCodeNerdFontMono-Regular";
+      size = 16;
+    };
   };
 
   terminal.colors.background = "#151a20";

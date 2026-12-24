@@ -42,18 +42,25 @@ in
         type = rgb;
         description = "Android interface accent color in #RRGGBB format.";
       };
-      font = mkOption {
-        type = types.nullOr types.path;
-        description = "Bundled terminal font file, or null for Android monospace.";
-      };
-      fontSize = mkOption {
-        type = types.ints.between 4 48;
-        description = "Default terminal font size in density-independent pixels.";
-      };
-      invertIcon = mkOption {
-        type = types.bool;
-        default = false;
-        description = "Invert the RGB channels of the launcher icon.";
+      font = {
+        package = mkOption {
+          type = types.nullOr types.package;
+          description = "Package providing the terminal font. Set to null to use Android monospace.";
+        };
+        name = mkOption {
+          type = types.nullOr types.nonEmptyStr;
+          default = null;
+          description = "Font family or filename stem. May be omitted when only one face matches.";
+        };
+        style = mkOption {
+          type = types.nullOr types.nonEmptyStr;
+          default = null;
+          description = "Optional face style, such as Regular or Bold.";
+        };
+        size = mkOption {
+          type = types.ints.between 4 48;
+          description = "Default terminal font size in density-independent pixels.";
+        };
       };
     };
 

@@ -34,8 +34,11 @@ packages.x86_64-linux.default = (sole.lib.mkSole {
       appearance = {
         theme = "dark";
         accent = "#9ecbff";
-        font = ./terminal.ttf;
-        fontSize = 16;
+        font = {
+          package = pkgs.nerd-fonts.fira-code;
+          name = "FiraCodeNerdFontMono-Regular";
+          size = 16;
+        };
       };
 
       terminal.colors = {
@@ -56,10 +59,12 @@ The builder returns the unsigned APK as `.apk`. It also exposes `bootstrap`, `co
 | --- | --- |
 | `app.name`, `app.applicationId`, `app.icon` | Android identity and launcher image |
 | `app.versionName`, `app.versionCode` | Version label and Android upgrade order |
-| `appearance.theme`, `appearance.accent`, `appearance.invertIcon` | Interface theme, accent and launcher image inversion |
-| `appearance.font`, `appearance.fontSize` | Bundled font and initial terminal font size |
+| `appearance.theme`, `appearance.accent` | Interface theme and accent |
+| `appearance.font.package`, `name`, `style`, `size` | Font package, face selection and initial terminal font size |
 | `terminal.colors` | Terminal background, foreground, cursor and `color0` through `color15` |
 | `environment.packages`, `user.shell`, `nix.extraOptions` | Initial packages, login shell and Nix configuration |
+
+Sole looks for TTF and OTF files in the font package. `appearance.font.name` can match a filename stem or family name. Set `appearance.font.style` if the family has multiple styles, and use the filename stem to distinguish mono or other variants. A package with a single matching face needs no name. Set `appearance.font.package = null` to use Android's monospace font.
 
 An existing app installation keeps its home directory and activated Nix generation when you upgrade the APK. APK theme and resource defaults update with the app. Nix environment changes from a new bundle apply on a fresh install, or you can run `nix-on-droid switch --flake /path/to/config` with a consumer flake that exposes the same flavor as `nixOnDroidConfigurations.default`. Subsequent switches may need network access. You can change terminal colors and font on-device using the upstream `terminal.colors` and `terminal.font` modules and reloading terminal settings.
 

@@ -5,7 +5,7 @@ import shutil
 import sys
 from pathlib import Path
 
-from PIL import Image, ImageOps
+from PIL import Image, ImageFont, ImageOps
 
 
 def substitute(path, replacements):
@@ -17,13 +17,9 @@ def substitute(path, replacements):
     path.write_text(text, encoding="utf-8")
 
 
-def launcher_icons(resources, source, invert):
+def launcher_icons(resources, source):
     with Image.open(source) as image:
         icon = image.convert("RGBA")
-    if invert:
-        inverted = ImageOps.invert(icon.convert("RGB"))
-        inverted.putalpha(icon.getchannel("A"))
-        icon = inverted
     for density, size in {"mdpi": 48, "hdpi": 72, "xhdpi": 96, "xxhdpi": 144, "xxxhdpi": 192}.items():
         tile = ImageOps.fit(icon, (size, size), Image.Resampling.LANCZOS)
         for name in ("ic_launcher.png", "ic_launcher_round.png"):
@@ -36,8 +32,42 @@ def launcher_icons(resources, source, invert):
         substitute(resource, {"@drawable/ic_foreground_nix": "@drawable/sole_launcher_foreground"})
 
 
+def select_font(package, name, style):
+    root = package / "share" / "fonts"
+    if not root.is_dir():
+        root = package
+
+    def normalized(value):
+        return value.strip().casefold() if value is not None else None
+
+    name, style = normalized(name), normalized(style)
+    filename_matches, family_matches = [], []
+    for file in sorted(root.rglob("*")):
+        if file.suffix.lower() not in {".ttf", ".otf"} or not file.is_file():
+            continue
+        if name is not None and style is None and name in {normalized(file.name), normalized(file.stem)}:
+            filename_matches.append(file)
+            continue
+        family, face_style = ImageFont.truetype(str(file), size=12).getname()
+        if style is not None and normalized(face_style) != style:
+            continue
+        if name in {normalized(file.name), normalized(file.stem)}:
+            filename_matches.append(file)
+        elif name is None or name in {normalized(family), normalized(f"{family} {face_style}")}:
+            family_matches.append(file)
+
+    matches = filename_matches or family_matches
+    if len(matches) != 1:
+        candidates = ", ".join(file.stem for file in matches)
+        if candidates:
+            raise ValueError(f"Multiple fonts match in {package}: {candidates}. Set appearance.font.name to a filename stem.")
+        raise ValueError(f"No font matches in {package}. Check appearance.font.name and appearance.font.style.")
+    return matches[0]
+
+
 def main():
-    settings_path, icon_path, font_path = sys.argv[1:]
+    settings_path, icon_path, font_package = sys.argv[1:]
+
     config = json.loads(Path(settings_path).read_text())
     app = Path("app/src/main")
     shared = Path("termux-shared/src/main/java/com/termux/shared/termux")
@@ -66,7 +96,7 @@ def main():
     substitute(resources / "values" / "strings.xml", {"SOLE_XML_APP_NAME": xml_entity})
     substitute(resources / "xml" / "shortcuts.xml", {"com.termux.nix": config["applicationId"]})
     substitute(shared / "settings/preferences/TermuxAppSharedPreferences.java",
-               {"SOLE_FONT_SIZE": config["fontSize"]})
+               {"SOLE_FONT_SIZE": config["font"]["size"]})
     night_mode = {"system": "SYSTEM", "dark": "TRUE", "light": "FALSE"}[config["theme"]]
     substitute(shared / "settings/properties/TermuxPropertyConstants.java",
                {"IVALUE_NIGHT_MODE_SOLE_THEME": f"IVALUE_NIGHT_MODE_{night_mode}"})
@@ -81,14 +111,16 @@ def main():
                 f'<item name="android:windowBackground">{config["colors"].get("background", "#111111")}</item>',
         })
     substitute(resources / "values" / "styles.xml", {"#212121": config["accent"]})
-    launcher_icons(resources, icon_path, config["invertIcon"])
+    launcher_icons(resources, icon_path)
 
     colors = "".join(f"{name}={value}\n" for name, value in sorted(config["colors"].items()))
     (assets / "sole-colors.properties").write_text(colors, encoding="ascii")
-    if font_path:
-        shutil.copyfile(font_path, assets / "sole-font.ttf")
-    typeface = ('Typeface.createFromAsset(mActivity.getAssets(), "sole-font.ttf")'
-                if font_path else "Typeface.MONOSPACE")
+    typeface = "Typeface.MONOSPACE"
+    if font_package:
+        font = select_font(Path(font_package), config["font"]["name"], config["font"]["style"])
+        asset_name = f"sole-font{font.suffix.lower()}"
+        shutil.copyfile(font, assets / asset_name)
+        typeface = f'Typeface.createFromAsset(mActivity.getAssets(), "{asset_name}")'
     substitute(app / "java/com/termux/app/terminal/TermuxTerminalSessionActivityClient.java",
                {"SOLE_DEFAULT_TYPEFACE": typeface})
 

@@ -25,11 +25,13 @@ let
   abi = { aarch64-linux = "arm64-v8a"; x86_64-linux = "x86_64"; }.${targetSystem};
   branding = builtins.toFile "sole-branding.json" (builtins.toJSON {
     inherit (config.app) name applicationId versionCode versionName;
-    inherit (config.appearance) theme accent fontSize invertIcon;
+    inherit (config.appearance) theme accent;
+    font = { inherit (config.appearance.font) name style size; };
     inherit (config.terminal) colors;
     inherit abi;
   });
-  font = if config.appearance.font == null then "" else toString config.appearance.font;
+  fontPackage = if config.appearance.font.package == null then "" else
+    toString (lib.getOutput "out" config.appearance.font.package);
 in
 {
   signingTools = runCommand "sole-apk-signing-tools" { } ''
@@ -56,7 +58,7 @@ in
     gradleBuildFlags = [ (if config.sole.testBuild then "assembleDebug" else "assembleRelease") ];
 
     postPatch = ''
-      python3 ${../scripts/brand-android.py} ${branding} ${config.app.icon} ${lib.escapeShellArg font}
+      python3 ${../scripts/brand-android.py} ${branding} ${config.app.icon} ${lib.escapeShellArg fontPackage}
       install -Dm644 ${bootstrap}/environment.zip app/src/main/assets/environment.zip
     '';
 
