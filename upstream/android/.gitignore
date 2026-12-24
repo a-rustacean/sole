@@ -39,6 +39,6 @@ ehthumbs.db
 Thumbs.db
 
 # nix
-result
-result-*
+/result
+/result-*
 .direnv
