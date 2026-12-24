@@ -1,0 +1,30 @@
+name: Update runtime inputs
+
+on:
+  schedule:
+    - cron: "23 8 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  update:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: cachix/install-nix-action@v31
+      - name: Update stable and unstable runtime locks
+        run: |
+          nix flake update nixpkgs stable home-manager home-manager-stable
+          nix eval --raw .#packages.x86_64-linux.unstable.drvPath
+          nix eval --raw .#packages.x86_64-linux.stable.drvPath
+      - uses: peter-evans/create-pull-request@v7
+        with:
+          branch: automation/runtime-inputs
+          add-paths: flake.lock
+          commit-message: Update Nix runtime inputs
+          title: Update Nix runtime inputs
+          body: Update the locked stable and unstable nixpkgs and Home Manager inputs.
+          delete-branch: true

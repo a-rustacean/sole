@@ -1,0 +1,57 @@
+name: sole
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  offline:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [smoke, smoke-stable]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@v31
+      - name: Evaluate configuration and build test APK
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          nix build .#checks.x86_64-linux.module-options
+          nix build --print-build-logs ".#$TARGET" --out-link smoke-apk
+      - name: Enable KVM for the Android emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          disk-size: 4G
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
+          script: bash tests/offline-startup.sh smoke-apk/sole-x86_64.apk
+      - name: Collect Android logs
+        if: failure()
+        run: adb logcat -d -t 1000 || true
+
+  builds:
+    needs: offline
+    permissions:
+      contents: write
+    uses: ./.github/workflows/build.yml
+    with:
+      targets: '{"sole-unstable-arm64":"unstable","sole-stable-arm64":"stable"}'
+      publish: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref_name == github.event.repository.default_branch }}
+    secrets: inherit

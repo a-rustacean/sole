@@ -1,0 +1,9 @@
+/result
+/result-*
+/smoke-apk
+__pycache__/
+*.apk
+*.keystore
+
+.DS_Store
+*.p12

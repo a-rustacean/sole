@@ -1,0 +1,17 @@
+name: Android APK
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    permissions:
+      contents: write
+    uses: a-rustacean/sole/.github/workflows/build.yml@main
+    with:
+      targets: '{"my-terminal-arm64":"default"}'
+      publish: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref_name == github.event.repository.default_branch }}
+    secrets: inherit

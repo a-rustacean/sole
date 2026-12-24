@@ -1,0 +1,175 @@
+name: Build and release APKs
+
+on:
+  workflow_call:
+    inputs:
+      targets:
+        description: JSON object mapping release names to flake package names
+        required: true
+        type: string
+      publish:
+        required: false
+        default: false
+        type: boolean
+    secrets:
+      APK_KEYSTORE_BASE64:
+        required: false
+      APK_KEYSTORE_PASSWORD:
+        required: false
+      APK_KEY_ALIAS:
+        required: false
+      APK_KEY_PASSWORD:
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  commits:
+    runs-on: ubuntu-24.04
+    outputs:
+      shas: ${{ steps.commits.outputs.shas }}
+      targets: ${{ steps.commits.outputs.targets }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: commits
+        shell: bash
+        env:
+          BEFORE: ${{ github.event.before }}
+          TARGETS: ${{ inputs.targets }}
+        run: |
+          set -euo pipefail
+          targets=$(jq -ec 'to_entries | select(length > 0) | map(
+            select((.key | test("^[A-Za-z0-9][A-Za-z0-9_-]*$")) and
+                   (.value | test("^[A-Za-z0-9][A-Za-z0-9_-]*$"))))' <<< "$TARGETS")
+          [[ $(jq length <<< "$targets") == "$(jq length <<< "$TARGETS")" ]]
+          if [[ "$GITHUB_EVENT_NAME" == push && "$BEFORE" =~ ^[a-f0-9]{40}$ && "$BEFORE" != 0000000000000000000000000000000000000000 ]]; then
+            if ! git cat-file -e "$BEFORE^{commit}"; then
+              git fetch --no-tags origin "$BEFORE"
+            fi
+            shas=$(git rev-list --reverse "$BEFORE..$GITHUB_SHA" | jq -Rsc 'split("\n") | map(select(length > 0))')
+          else
+            shas=$(jq -cn --arg sha "$GITHUB_SHA" '[$sha]')
+          fi
+          echo "shas=$shas" >> "$GITHUB_OUTPUT"
+          echo "targets=$targets" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: commits
+    if: needs.commits.outputs.shas != '[]'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    strategy:
+      fail-fast: false
+      matrix:
+        target: ${{ fromJSON(needs.commits.outputs.targets) }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: docker/setup-qemu-action@v3
+        with:
+          platforms: arm64
+      - uses: cachix/install-nix-action@v31
+        with:
+          extra_nix_config: |
+            extra-platforms = aarch64-linux
+      - name: Build each commit
+        env:
+          COMMITS: ${{ needs.commits.outputs.shas }}
+          TARGET: ${{ matrix.target.value }}
+          ASSET: ${{ matrix.target.key }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          while IFS= read -r sha; do
+            git checkout --detach "$sha"
+            export SOLE_VERSION_CODE
+            SOLE_VERSION_CODE=$(git rev-list --count HEAD)
+            nix build --impure --print-build-logs --out-link "$RUNNER_TEMP/sole-apk" ".#$TARGET"
+            mapfile -t apks < <(find -L "$RUNNER_TEMP/sole-apk" -type f -name '*.apk')
+            test "${#apks[@]}" -eq 1
+            mkdir -p "$RUNNER_TEMP/sole-artifacts/$sha"
+            cp "${apks[0]}" "$RUNNER_TEMP/sole-artifacts/$sha/$ASSET.apk"
+            echo "$sha $ASSET APK bytes $(stat -c %s "${apks[0]}")" >> "$GITHUB_STEP_SUMMARY"
+          done < <(jq -r '.[]' <<< "$COMMITS")
+      - uses: actions/upload-artifact@v4
+        with:
+          name: unsigned-${{ matrix.target.key }}
+          path: ${{ runner.temp }}/sole-artifacts/
+          if-no-files-found: error
+          compression-level: 0
+
+  release:
+    needs: [commits, build]
+    if: inputs.publish
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: unsigned-*
+          merge-multiple: true
+          path: unsigned
+      - name: Locate Android signing tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          if [[ ! -x "$tools/apksigner" ]]; then
+            sdkmanager 'build-tools;35.0.0'
+          fi
+          echo "$tools" >> "$GITHUB_PATH"
+      - name: Sign and publish commit releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMITS: ${{ needs.commits.outputs.shas }}
+          TARGETS: ${{ needs.commits.outputs.targets }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          APK_KEYSTORE_BASE64: ${{ secrets.APK_KEYSTORE_BASE64 }}
+          APK_KEYSTORE_PASSWORD: ${{ secrets.APK_KEYSTORE_PASSWORD }}
+          APK_KEY_ALIAS: ${{ secrets.APK_KEY_ALIAS }}
+          APK_KEY_PASSWORD: ${{ secrets.APK_KEY_PASSWORD }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          : "${APK_KEYSTORE_BASE64:?Configure APK_KEYSTORE_BASE64 in repository secrets}"
+          : "${APK_KEYSTORE_PASSWORD:?Configure APK_KEYSTORE_PASSWORD in repository secrets}"
+          : "${APK_KEY_ALIAS:?Configure APK_KEY_ALIAS in repository secrets}"
+          : "${APK_KEY_PASSWORD:?Configure APK_KEY_PASSWORD in repository secrets}"
+          umask 077
+          signing_dir=$(mktemp -d "$RUNNER_TEMP/sole-signing.XXXXXX")
+          trap 'rm -rf -- "$signing_dir"' EXIT
+          printf '%s' "$APK_KEYSTORE_BASE64" | base64 --decode > "$signing_dir/release.keystore"
+          unset APK_KEYSTORE_BASE64
+          while IFS= read -r sha; do
+            tag="sole-$sha"
+            existing=$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft 2>/dev/null || true)
+            if [[ "$existing" == false ]]; then
+              echo "Release $tag already published"
+              continue
+            fi
+            mkdir -p "$signing_dir/$sha"
+            while IFS= read -r name; do
+              zipalign -P 16 -f 4 "unsigned/$sha/$name.apk" "$signing_dir/aligned.apk"
+              apksigner sign --ks "$signing_dir/release.keystore" --ks-key-alias "$APK_KEY_ALIAS" \
+                --ks-pass env:APK_KEYSTORE_PASSWORD --key-pass env:APK_KEY_PASSWORD \
+                --v4-signing-enabled false --out "$signing_dir/$sha/$name.apk" "$signing_dir/aligned.apk"
+              apksigner verify --verbose "$signing_dir/$sha/$name.apk"
+            done < <(jq -r '.[].key' <<< "$TARGETS")
+            (cd "$signing_dir/$sha" && sha256sum ./*.apk > SHA256SUMS)
+            if [[ -z "$existing" ]]; then
+              gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$sha" \
+                --draft --title "sole ${sha:0:12}" --notes "Build from commit $sha."
+            fi
+            gh release upload "$tag" "$signing_dir/$sha/"* --repo "$GITHUB_REPOSITORY" --clobber
+            branch_head=$(gh api "repos/$GITHUB_REPOSITORY/branches/$DEFAULT_BRANCH" --jq .commit.sha)
+            latest=false
+            if [[ "$sha" == "$branch_head" ]]; then latest=true; fi
+            gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft=false --latest="$latest"
+          done < <(jq -r '.[]' <<< "$COMMITS")

@@ -1,0 +1,199 @@
+name: Test nix-on-droid in an emulator
+on:
+  pull_request:
+  push:
+  schedule:
+    - cron: 0 0 * * 1
+
+jobs:
+
+  prepare-droidctl:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      path: ${{ steps.droidctl-build.outputs.path }}
+    steps:
+      - name: Install Nix
+        uses: nixbuild/nix-quick-install-action@master
+      - name: Configure Nix cache
+        uses: nix-community/cache-nix-action@main
+        with:
+          primary-key: nix-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('**/*.nix', '**/flake.lock') }}
+          restore-prefixes-first-match: nix-${{ runner.os }}-${{ runner.arch }}
+
+      - name: Build droidctl
+        id: droidctl-build
+        run: |
+          nix build 'github:t184256/droidctl' --out-link /tmp/droidctl
+          echo "path=$(realpath /tmp/droidctl)" >> "$GITHUB_OUTPUT"
+
+
+  prepare-n-o-d:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Install Nix
+        uses: nixbuild/nix-quick-install-action@master
+      - name: Setup cachix
+        uses: cachix/cachix-action@v17
+        with:
+          name: nix-on-droid
+      - name: Configure Nix cache
+        uses: nix-community/cache-nix-action@main
+        with:
+          primary-key: nix-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('**/*.nix', '**/flake.lock') }}
+          restore-prefixes-first-match: nix-${{ runner.os }}-${{ runner.arch }}
+
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Build zipball and channel tarball to inject (n-o-d)
+        id: injection-build
+        run: |
+          rm -rf n-o-d
+          mkdir -p n-o-d
+          git -C . archive --format=tar.gz --prefix n-o-d/ HEAD > n-o-d/archive.tar.gz
+          ARCHES=x86_64 nix run '.#deploy' -- file:///data/local/tmp/n-o-d/archive.tar.gz n-o-d/
+          tar cf n-o-d.tar n-o-d
+
+      - name: Store zipball and channel tarball to inject (n-o-d)
+        uses: actions/upload-artifact@v5
+        with:
+          name: n-o-d.tar
+          path: n-o-d.tar
+          retention-days: 2
+
+
+  prepare-avd:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        api-level: [29]  # keep in sync
+    steps:
+      - name: Configure AVD cache
+        id: avd-cache
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.android/avd/*
+            ~/.android/adb*
+          key: avd-${{ matrix.api-level }}
+
+      - name: Enable KVM
+        if: matrix.api-level == 29 && steps.avd-cache.outputs.cache-hit != 'true'
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Create AVD and generate snapshot for caching
+        if: matrix.api-level == 29 && steps.avd-cache.outputs.cache-hit != 'true'
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          # ! Keep in sync with the other one,
+          # ! but w/o -no-snapshot-save and with disable-animations: false
+          target: default
+          arch: x86_64
+          api-level: ${{ matrix.api-level }}
+          force-avd-creation: false
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          disable-animations: false
+          script: echo "Generated AVD snapshot for caching."
+
+
+  emulate:
+    needs:
+      - prepare-droidctl
+      - prepare-n-o-d
+      - prepare-avd
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    strategy:
+      fail-fast: false
+      matrix:
+        api-level: [29]  # keep in sync
+        # below 28: bootstrap didn't start, IDK why
+        # 34: sometimes work, but doesn't seem stable, even w/o caching images
+        script:
+          - android_integration
+          - bootstrap_flakes
+          - bootstrap_channels
+          - poke_around
+          - test_channels_uiautomator
+          - test_channels_shell
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Retrieve zipball and channel tarball to inject (n-o-d)
+        uses: actions/download-artifact@v8
+        with:
+          name: n-o-d.tar
+
+      - name: Unpack zipball and channel tarball to inject (n-o-d)
+        run: tar xf n-o-d.tar
+
+      - name: Install Nix / enable KVM
+        uses: nixbuild/nix-quick-install-action@master
+      - name: Configure Nix cache
+        uses: nix-community/cache-nix-action@main
+        with:
+          primary-key: nix-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('**/*.nix', '**/flake.lock') }}
+          restore-prefixes-first-match: nix-${{ runner.os }}-${{ runner.arch }}
+
+      - name: Fetch droidctl (using previous eval)
+        id: droidctl-fetch
+        env:
+          DROIDCTL: ${{needs.prepare-droidctl.outputs.path}}
+        run: nix build "$DROIDCTL" --out-link /tmp/droidctl
+        continue-on-error: true  # GitHub Actions can throttle cache-nix-action
+
+      - name: Build droidctl (anew, fallback)
+        if: always() && (steps.droidctl-fetch.outcome == 'failure')
+        run: nix build 'github:t184256/droidctl' --out-link /tmp/droidctl
+
+      - name: Restore AVD cache
+        id: avd-cache
+        if: matrix.api-level == 29  # tested, robust with kill workaround
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.android/avd/*
+            ~/.android/adb*
+          key: avd-${{ matrix.api-level }}
+
+      - name: Test script=${{ matrix.script }} api-level=${{ matrix.api-level }}
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          target: default
+          arch: x86_64
+          api-level: ${{ matrix.api-level }}
+          force-avd-creation: false
+          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          disable-animations: true
+          # https://github.com/ReactiveCircus/android-emulator-runner/issues/385
+          script: >
+            trap 'pkill --exact --echo --signal SIGKILL crashpad_handle || true' EXIT &&
+            adb shell 'rm -rf /data/local/tmp/n-o-d' &&
+            adb push n-o-d /data/local/tmp/ &&
+            echo 'pushed' &&
+            adb shell 'cd /data/local/tmp/n-o-d && tar xzof archive.tar.gz && mv n-o-d unpacked' &&
+            echo 'unpacked' &&
+            cd tests/emulator &&
+            adb shell settings put secure enabled_accessibility_services com.google.android.marvin.talkback/com.google.android.marvin.talkback.TalkBackService &&
+            echo 'ready' &&
+            /tmp/droidctl/bin/droidctl run ${{ matrix.script }}.py
+            # TODO: push to cachix from within the emulator?
+            #       would be of use on aarch64, not x86_64
+
+      - name: Upload screenshots
+        if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: screenshots-${{ matrix.script }}-${{ matrix.api-level }}
+          path: tests/emulator/screenshots
+          if-no-files-found: warn # 'error' or 'ignore' are also available
