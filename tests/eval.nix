@@ -1,4 +1,4 @@
-{ build, nixpkgs, system }:
+{ build, configurations, nixpkgs, system }:
 let
   pkgs = nixpkgs.legacyPackages.${system};
   example = build {
@@ -38,6 +38,9 @@ in
 {
   module-options =
     assert example.config.app.name == "example";
+    assert builtins.all
+      (name: configurations.${name}.config.app.name == "Sole")
+      [ "minimal-unstable" "minimal-stable" "full-unstable" "full-stable" ];
     assert example.config.user.home == "/data/data/dev.example.sole/files/home";
     assert example.config.appearance.font.size == 18;
     assert example.config.appearance.font.name == null;

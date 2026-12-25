@@ -1,7 +1,7 @@
 { config, lib, pkgs, ... }:
 {
   app = {
-    name = lib.mkDefault "sole";
+    name = lib.mkDefault "Sole";
     applicationId = lib.mkDefault "io.github.arustacean.sole";
     icon = lib.mkDefault ../assets/logo.png;
   };

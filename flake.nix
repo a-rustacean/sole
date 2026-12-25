@@ -47,7 +47,6 @@
           ({ pkgs, ... }: {
             app = {
               inherit applicationId;
-              name = "sole full";
             };
             environment.packages = [ (pkgs.callPackage ./pkgs/sole-rebuild-tools.nix { }) ];
           })
@@ -108,7 +107,7 @@
         }
         // lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux (patchedPackages platform)
         // lib.optionalAttrs (platform == system) solePackages);
-      checks.${system} = import ./tests/eval.nix { inherit build nixpkgs system; };
+      checks.${system} = import ./tests/eval.nix { inherit build configurations nixpkgs system; };
       templates.default = {
         path = ./templates/default;
         description = "A customized sole app with GitHub Actions releases";
