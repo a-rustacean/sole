@@ -1,0 +1,95 @@
+name: Build Morphe APKs
+
+on:
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      lock-file:
+        description: Path to the downloader lock relative to the checkout
+        default: configurations/morphe/apks.lock.json
+        type: string
+      targets:
+        description: JSON object mapping lock app IDs to flake package names
+        default: '{"youtube":"morphe-youtube","youtube-music":"morphe-youtube-music"}'
+        type: string
+    secrets:
+      SOLE_MORPHE_INPUT_URLS:
+        description: JSON object mapping lock input IDs to optional signed HTTPS URLs
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  patch:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      LOCK_FILE: ${{ inputs.lock-file || 'configurations/morphe/apks.lock.json' }}
+      TARGETS: ${{ inputs.targets || '{"youtube":"morphe-youtube","youtube-music":"morphe-youtube-music"}' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@v31
+      - name: Fetch and verify locked original APKs
+        shell: bash
+        env:
+          SOLE_MORPHE_INPUT_URLS: ${{ secrets.SOLE_MORPHE_INPUT_URLS }}
+        run: |
+          set -euo pipefail
+          apps=$(jq -er 'select(type == "object" and length > 0) | keys[]' <<< "$TARGETS")
+          args=()
+          while IFS= read -r app; do
+            args+=(--app "$app")
+          done <<< "$apps"
+          nix run .#downloader -- --seed-lock "$LOCK_FILE" "${args[@]}"
+      - name: Build and verify APKs
+        shell: bash
+        run: |
+          set -euo pipefail
+          id_pattern='^[a-zA-Z0-9][a-zA-Z0-9_-]*$'
+          jobs=$(jq -er --arg pattern "$id_pattern" '
+            select(type == "object" and length > 0) | to_entries |
+            select(all(.[]; (.key | test($pattern)) and
+              (.value | if type == "string" then test($pattern) else false end))) |
+            .[] | [.key, .value] | @tsv
+          ' <<< "$TARGETS")
+          aapt2="$ANDROID_HOME/build-tools/35.0.0/aapt2"
+          if [[ ! -x "$aapt2" ]]; then
+            sdkmanager 'build-tools;35.0.0'
+          fi
+          artifacts="$RUNNER_TEMP/morphe-artifacts"
+          mkdir "$artifacts"
+          while IFS=$'\t' read -r app target; do
+            package=$(jq -er --arg app "$app" '.apps[$app].package | strings | select(length > 0)' "$LOCK_FILE")
+            version=$(jq -er --arg app "$app" '.apps[$app].version | strings | select(length > 0)' "$LOCK_FILE")
+            output=$(nix build --no-link --print-out-paths --print-build-logs ".#$target")
+            apk="$artifacts/$app-unsigned.apk"
+            cp "$output/patched.apk" "$apk"
+            python3 - "$apk" <<'PY'
+          import sys
+          import zipfile
+
+          with zipfile.ZipFile(sys.argv[1]) as apk:
+              if corrupt := apk.testzip():
+                  sys.exit(f"APK entry failed CRC verification: {corrupt}")
+          PY
+            badging=$("$aapt2" dump badging "$apk")
+            package_line=${badging%%$'\n'*}
+            clone_package=$(cat "$output/clone-package-id" 2>/dev/null || true)
+            if [[ -n "$clone_package" ]]; then
+              [[ "$package_line" == "package: name='$clone_package' versionCode='"*"' versionName='$version' "* ]]
+            else
+              [[ "$package_line" == "package: name='$package' versionCode='"*"' versionName='$version' "* ]]
+            fi
+            printf '%s %s verified\n' "${clone_package:-$package}" "$version" >> "$GITHUB_STEP_SUMMARY"
+          done <<< "$jobs"
+          cd "$artifacts"
+          sha256sum ./*.apk > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: morphe-unsigned
+          path: ${{ runner.temp }}/morphe-artifacts/
+          if-no-files-found: error
+          compression-level: 0

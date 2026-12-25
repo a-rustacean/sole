@@ -1,0 +1,60 @@
+{
+  "apps": {
+    "youtube": {
+      "abi": "universal",
+      "name": "youtube.apk",
+      "package": "com.google.android.youtube",
+      "page": "https://www.apkmirror.com/apk/google-inc/youtube/youtube-21-23-492-release/youtube-21-23-492-2-android-apk-download/",
+      "providers": [
+        {
+          "page": "https://www.apkmirror.com/apk/google-inc/youtube/youtube-21-23-492-release/youtube-21-23-492-2-android-apk-download/",
+          "type": "apkmirror"
+        },
+        {
+          "page": "https://apkpure.net/youtube-app/com.google.android.youtube/download/21.23.492",
+          "type": "apkpure"
+        }
+      ],
+      "sha256": "b8c8091300326e64fb11e8489503b6787722e65d3613d2be27f59947972ca825",
+      "signerSha256": [
+        "3d7a1223019aa39d9ea0e3436ab7c0896bfb4fb679f4de5fe7c23f326c8f994a",
+        "5aad2bee6db95d17e05a08d7d1e64c10a1511879154483916b6ae6c7fd9cb0c6"
+      ],
+      "url": null,
+      "version": "21.23.492",
+      "versionCode": 1561177001
+    },
+    "youtube-music": {
+      "abi": "arm64-v8a",
+      "name": "youtube-music.apk",
+      "package": "com.google.android.apps.youtube.music",
+      "page": "https://www.apkmirror.com/apk/google-inc/youtube-music/youtube-music-9-35-54-release/youtube-music-9-35-54-8-android-apk-download/",
+      "providers": [
+        {
+          "page": "https://www.apkmirror.com/apk/google-inc/youtube-music/youtube-music-9-35-54-release/youtube-music-9-35-54-8-android-apk-download/",
+          "type": "apkmirror"
+        },
+        {
+          "page": "https://apkpure.net/youtube-music/com.google.android.apps.youtube.music/download/9.35.54",
+          "type": "apkpure"
+        }
+      ],
+      "sha256": "23166b0b6356bfd105db1174dc3f87a3f9f8b6c21a32946acb5fc84106095d6f",
+      "signerSha256": [
+        "6a2f65ec694a6a632acdcb5080912a565f903d4b8d83f0eb8e44fbdf2660d8e1",
+        "a2a1ad7ba7f41dfca4514e2afeb90691719af6d0fdbed4b09bbf0ed897701ceb"
+      ],
+      "url": null,
+      "version": "9.35.54",
+      "versionCode": 93554240
+    }
+  },
+  "patchSources": {
+    "official": {
+      "name": "official.mpp",
+      "sha256": "4675b30ebb182f081ef9ca307588721b3b9d56f1de9eb8bb11a4b059676cc5dc",
+      "url": "https://github.com/MorpheApp/morphe-patches/releases/download/v2.7.0/patches-2.7.0.mpp"
+    }
+  },
+  "schema": 1
+}

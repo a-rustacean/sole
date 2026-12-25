@@ -18,46 +18,96 @@
     gradle2nix.url = "github:tadfisher/gradle2nix/v2";
   };
 
-  outputs = inputs@{ self, nixpkgs, stable, ... }:
+  outputs = inputs@{ nixpkgs, stable, ... }:
     let
+      inherit (nixpkgs) lib;
       system = "x86_64-linux";
       mkSole = import ./lib/mk-sole.nix { inherit inputs; };
       build = args: mkSole ({ inherit system; } // args);
-      unstableSole = build { };
-      stableSole = build {
+
+      unstableChannel = {
+        inherit nixpkgs;
+        homeManager = inputs.home-manager;
+      };
+      stableChannel = {
         nixpkgs = stable;
         homeManager = inputs.home-manager-stable;
-        modules = [{ app.applicationId = "io.github.arustacean.sole.stable"; }];
       };
-      smoke = build {
+
+      morphePkgs = channel: platform: import channel {
+        system = platform;
+        config.allowUnfreePredicate = package:
+          builtins.elem (channel.lib.getName package) [ "youtube.apk" "youtube-music.apk" ];
+      };
+      buildFull = channel: applicationId: build (channel // {
+        targetSystem = "aarch64-linux";
+        pkgs = morphePkgs channel.nixpkgs "aarch64-linux";
+        modules = [
+          ./configurations/morphe
+          ({ pkgs, ... }: {
+            app = {
+              inherit applicationId;
+              name = "sole full";
+            };
+            environment.packages = [ (pkgs.callPackage ./pkgs/sole-rebuild-tools.nix { }) ];
+          })
+        ];
+      });
+      buildSmoke = channel: build (channel // {
         targetSystem = "x86_64-linux";
         modules = [{
           app.applicationId = "io.github.arustacean.sole.smoke";
           sole.testBuild = true;
         }];
+      });
+
+      unstableSole = build unstableChannel;
+      stableSole = build (stableChannel // {
+        modules = [{ app.applicationId = "io.github.arustacean.sole.stable"; }];
+      });
+      configurations = {
+        default = unstableSole;
+        stable = stableSole;
+        minimal-unstable = unstableSole;
+        minimal-stable = stableSole;
+        full-unstable = buildFull unstableChannel "io.github.arustacean.sole.full";
+        full-stable = buildFull stableChannel "io.github.arustacean.sole.full.stable";
       };
-    in
-    {
-      lib = { inherit mkSole; };
-      packages.${system} = {
-        default = unstableSole.apk;
+      solePackages = lib.mapAttrs (_: configuration: configuration.apk) configurations // {
         unstable = unstableSole.apk;
-        stable = stableSole.apk;
-        bootstrap = unstableSole.bootstrap;
-        proot = unstableSole.proot;
+        inherit (unstableSole) bootstrap proot;
         bootstrap-stable = stableSole.bootstrap;
-        smoke = smoke.apk;
-        smoke-stable = (build {
-          nixpkgs = stable;
-          homeManager = inputs.home-manager-stable;
-          targetSystem = "x86_64-linux";
-          modules = [{
-            app.applicationId = "io.github.arustacean.sole.smoke";
-            sole.testBuild = true;
-          }];
-        }).apk;
+        smoke = (buildSmoke unstableChannel).apk;
+        smoke-stable = (buildSmoke stableChannel).apk;
         android-signing-tools = unstableSole.signingTools;
       };
+
+      patchedPackages = platform:
+        let
+          configuration = build {
+            targetSystem = platform;
+            pkgs = morphePkgs nixpkgs platform;
+            modules = [ ./configurations/morphe ];
+          };
+        in
+        lib.mapAttrs' (name: apk: lib.nameValuePair "morphe-${name}" apk) configuration.morpheApks;
+    in
+    {
+      nixOnDroidConfigurations = configurations;
+      lib = {
+        inherit mkSole;
+        mkPatchedApk = import ./lib/mk-patched-apk.nix;
+        morpheDefaults = ./configurations/morphe;
+      };
+      packages = lib.genAttrs [ system "aarch64-linux" "aarch64-darwin" ] (platform:
+        let pkgs = nixpkgs.legacyPackages.${platform};
+        in {
+          morphe = pkgs.callPackage ./pkgs/morphe.nix { };
+          downloader = pkgs.callPackage ./pkgs/downloader.nix { };
+          sole-rebuild = pkgs.callPackage ./pkgs/sole-rebuild.nix { };
+        }
+        // lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux (patchedPackages platform)
+        // lib.optionalAttrs (platform == system) solePackages);
       checks.${system} = import ./tests/eval.nix { inherit build nixpkgs system; };
       templates.default = {
         path = ./templates/default;

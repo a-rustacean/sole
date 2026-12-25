@@ -52,6 +52,6 @@ jobs:
       contents: write
     uses: ./.github/workflows/build.yml
     with:
-      targets: '{"sole-unstable-arm64":"unstable","sole-stable-arm64":"stable"}'
+      targets: '{"sole-unstable-arm64":"minimal-unstable","sole-stable-arm64":"minimal-stable","sole-full-unstable-arm64":"full-unstable","sole-full-stable-arm64":"full-stable"}'
       publish: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref_name == github.event.repository.default_branch }}
     secrets: inherit

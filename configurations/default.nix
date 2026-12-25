@@ -32,5 +32,6 @@
     experimental-features = nix-command flakes
   '';
   environment.motd = lib.mkDefault null;
+  environment.packages = [ (pkgs.callPackage ../pkgs/sole-rebuild.nix { }) ];
   system.stateVersion = lib.mkDefault "24.05";
 }

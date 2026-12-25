@@ -25,14 +25,18 @@ let
       allowUnfree = true;
     };
   };
-  evaluated = import (upstream + "/modules") {
+  evaluate = runtimeProot: import (upstream + "/modules") {
     inherit pkgs targetSystem;
-    config.imports = [ ../modules/sole.nix ../configurations/default.nix ] ++ modules;
+    config.imports = [
+      ../modules/sole.nix
+      ../modules/morphe.nix
+      ../configurations/default.nix
+    ] ++ modules;
     isFlake = true;
     home-manager-path = homeManager.outPath;
     extraSpecialArgs = extraSpecialArgs // {
       soleApplicationId = evaluated.config.app.applicationId;
-      soleProot = proot;
+      soleProot = runtimeProot;
       soleRuntimeAccount = true;
       initialPackageInfo = {
         nix = evaluated.config.nix.package;
@@ -45,6 +49,7 @@ let
       '';
     };
   };
+  evaluated = evaluate proot;
   inherit (evaluated) config;
   proot = androidPkgs.callPackage ../pkgs/proot.nix {
     inherit system targetSystem;
@@ -61,6 +66,13 @@ let
 in
 {
   inherit config bootstrap proot;
+  morpheApks = config.programs.morphe.patchedApks;
+  soleRebuild = config.programs.morphe.rebuildPlan // {
+    applicationId = config.app.applicationId;
+    installerEnabled = config.android-integration.termux-open.enable;
+  };
+  soleRebuildTools = pkgs.callPackage ../pkgs/sole-rebuild-tools.nix { };
+  soleRuntimeActivation = installedProot: (evaluate installedProot).activationPackage;
   inherit (evaluated) activationPackage options;
   inherit (android) apk signingTools;
 }

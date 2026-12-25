@@ -8,14 +8,16 @@ Use an x86_64 Linux host with Nix flakes enabled. ARM64 packages come from the N
 
 | Command | Android variant | Runtime input |
 | --- | --- | --- |
-| `nix build` | sole, ARM64 | `nixos-unstable` |
-| `nix build .#stable` | sole, ARM64, separate application ID | `nixos-26.11` |
+| `nix build .#minimal-unstable` | Minimal ARM64 terminal | `nixos-unstable` |
+| `nix build .#minimal-stable` | Minimal ARM64 terminal | `nixos-26.11` |
+| `nix build .#full-unstable` | ARM64 terminal with Morphe and downloader | `nixos-unstable` |
+| `nix build .#full-stable` | ARM64 terminal with Morphe and downloader | `nixos-26.11` |
 | `nix build .#bootstrap` | Bundled environment ZIP only | `nixos-unstable` |
 | `nix build .#smoke` | Debuggable x86_64 APK for the emulator | `nixos-unstable` |
 
-The official release APKs use the same signing key across commits. The release certificate has SHA-256 fingerprint `EA:50:C9:FB:31:74:54:99:35:62:82:6A:5B:EE:40:0E:AB:53:52:26:62:9C:9A:E3:E6:5B:ED:A2:47:57:55:22`. The distinct application IDs let stable and unstable run side by side with independent stores and home directories.
+The official release APKs use the same signing key across commits. The release certificate has SHA-256 fingerprint `EA:50:C9:FB:31:74:54:99:35:62:82:6A:5B:EE:40:0E:AB:53:52:26:62:9C:9A:E3:E6:5B:ED:A2:47:57:55:22`. The four builds use distinct application IDs and can run side by side. The minimal builds keep the existing Android IDs, and `nix build`, `.#unstable` and `.#stable` continue to select minimal builds.
 
-The local release build writes an unsigned APK and a checksum to `result/`. Sign it with an Android release key before sideloading. Both official flavors enable `nix-command` and `flakes` through `/etc/nix/nix.conf`.
+The local release build writes an unsigned APK and a checksum to `result/`. Sign it with an Android release key before sideloading. All four builds enable `nix-command` and `flakes` through `/etc/nix/nix.conf`.
 
 ## Build a flavor
 
@@ -66,11 +68,11 @@ The builder returns the unsigned APK as `.apk`. It also exposes `bootstrap`, `co
 
 Sole looks for TTF and OTF files in the font package. `appearance.font.name` can match a filename stem or family name. Set `appearance.font.style` if the family has multiple styles, and use the filename stem to distinguish mono or other variants. A package with a single matching face needs no name. Set `appearance.font.package = null` to use Android's monospace font.
 
-An existing app installation keeps its home directory and activated Nix generation when you upgrade the APK. APK theme and resource defaults update with the app. Nix environment changes from a new bundle apply on a fresh install, or you can run `nix-on-droid switch --flake /path/to/config` with a consumer flake that exposes the same flavor as `nixOnDroidConfigurations.default`. Subsequent switches may need network access. You can change terminal colors and font on-device using the upstream `terminal.colors` and `terminal.font` modules and reloading terminal settings.
+An existing app installation keeps its home directory and activated Nix generation when you upgrade the APK. APK theme and resource defaults update with the app. Nix environment changes from a new bundle apply on a fresh install, or you can run `sole-rebuild switch --flake /path/to/config` with a consumer flake that exposes the same flavor as `nixOnDroidConfigurations.default`. Subsequent switches may need network access. You can change terminal colors and font on-device using the upstream `terminal.colors` and `terminal.font` modules and reloading terminal settings.
 
 ## GitHub releases
 
-The workflow builds on pushes and pull requests and publishes a signed release per commit landed on the default branch. A push containing multiple commits builds each revision in the push range. Only the push tip is tested in the Android emulator. A first push to a new default branch builds its tip. Releases are tagged `sole-<full commit SHA>` and include both ARM64 APKs and `SHA256SUMS`.
+The workflow builds on pushes and pull requests and publishes a signed release per commit landed on the default branch. A push containing multiple commits builds each revision in the push range. Only the push tip is tested in the Android emulator. A first push to a new default branch builds its tip. Releases are tagged `sole-<full commit SHA>` and include all four ARM64 APKs and `SHA256SUMS`.
 
 Configure these repository Actions secrets before the first release. Use an enduring release key so Android can install updates over existing copies.
 
@@ -92,3 +94,7 @@ The reusable workflow takes a JSON mapping from release asset stems to consumer 
 ## Licensing
 
 Sole's original source is licensed under [GPL-3.0-only](LICENSE). The upstream Android and Nix-on-Droid files retain their existing licenses and notices. The GitHub avatar is used as sole's branding.
+
+## Morphe APK patching
+
+Run the pinned Morphe CLI inside Sole, bundle it in a flavor with `programs.morphe.enable`, or use `lib.mkPatchedApk` to build an unsigned patched APK from local inputs. [Morphe integration guide](docs/morphe.md)
